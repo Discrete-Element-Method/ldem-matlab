@@ -15,41 +15,63 @@ law                 = "bilinear"   # Constitutive law of the bars.
 young_modulus       = 3.87 GPa     # Young's modulus.
 poisson_ratio       = 0.25         # Poisson's ratio, from 0 up to less than 0.5.
 density             = 1500 kg/m3   # Mass density.
-fracture_energy     = 0.5 N/m      # Specific fracture energy.
+fracture_energy     = 500 N/m      # Specific fracture energy.
 critical_distance   = 4.5 mm       # Equivalent (critical) distance.
 failure_area_factor = 0.1385       # Fraction of the module face that fails per bar.
 
 [material.scatter]
-type               = "generated"   # Scatter of the critical strain: none, file (one multiplier per bar) or generated.
-cv                 = 0.05          # Coefficient of variation of the generated field (1e-4 to 3).
-correlation_length = 3             # Correlation length of the generated field in modules: one value or [x, y, z].
-seed               = 515           # Seed of the generated field.
+type = "file"                                                     # Scatter of the critical strain: none, file (one multiplier per bar) or generated.
+file = "C:\Users\IGNACIO\Desktop\desl_prescrito\arquivo_rodrigo"  # Path to the file containing the critical strain multiplier of each bar.
 
 [time]
 step     = 0.35 us   # Integration time step, or auto (0.9 times the critical step).
-duration = 2.8 ms    # Total simulated time.
+duration = 0.126 s    # Total simulated time.
 
 [damping]
 type         = "mass_proportional"   # Damping model.
-initial      = 2500 1/s              # Mass-proportional damping before switch_time.
-final        = 2500 1/s              # Mass-proportional damping after switch_time.
+initial      = 25000 1/s              # Mass-proportional damping before switch_time.
+final        = 25000 1/s              # Mass-proportional damping after switch_time.
 switch_time  = 15 ms                 # Time at which the damping changes from initial to final.
 constitutive = 0 s                   # Stiffness-proportional damping inside the bar law.
 
 [scenario]
-type             = "clamped_beam"   # Test case (see ldem.scenarios.registry); its other keys follow.
-loading          = "displacement"   # Property loading of ldem.scenarios.ClampedBeam: "force" or "displacement".
-loading_velocity = 4 mm/s           # Property loadingVelocity of ldem.scenarios.ClampedBeam (+y, constant).
-load_position    = "midspan"        # Property loadPosition of ldem.scenarios.ClampedBeam.
-load_height      = 0.5 modules      # Property loadHeight of ldem.scenarios.ClampedBeam.
+type = "custom"   # Scenario type: built-in test case or "custom" declarative setup.
+
+# Left clamped support (two module layers, 1.5 mm).
+[[support]]
+name     = "engaste_esquerdo"   # Label of the left clamped support.
+nodes    = "centre"             # Node selection subset: "centre" (module centres) or "all".
+z        = [0.5, 1.5]           # Longitudinal coordinates of the clamped layers in modules.
+fix      = ["x", "y", "z"]      # Constrained translational degrees of freedom (x, y and z fixed).
+reaction = false                # Exclude support reaction forces from results.reactions.
+
+# Right clamped support (two module layers, 1.5 mm).
+[[support]]
+name     = "engaste_direito"              # Label of the right clamped support.
+nodes    = "centre"                       # Node selection subset: "centre" (module centres) or "all".
+z        = ["max - 1.5", "max - 0.5"]     # Longitudinal coordinates of the clamped layers in modules.
+fix      = ["x", "y", "z"]                # Constrained translational degrees of freedom (x, y and z fixed).
+reaction = false                          # Exclude support reaction forces from results.reactions.
+
+# Mid-span prescribed displacement applied at the top face.
+[[load]]
+name          = "prensa_central"   # Label of the mid-span loading zone.
+nodes         = "centre"           # Node selection subset: "centre" (module centres) or "all".
+y             = "max - 0.5"        # Vertical coordinate of the loaded line at the top face in modules.
+z             = "mid - 0.5"        # Longitudinal coordinate of the loaded line at mid-span in modules.
+direction     = "y"                # Direction of the applied load or displacement ("x", "y" or "z").
+type          = "displacement"     # Loading mode: "force" or prescribed "displacement".
+time_function = "linear"           # Temporal variation law: "constant", "linear" or "ramp".
+rate          = -80 mm/s           # Constant velocity of the prescribed displacement (-y, downward).
+reaction      = true               # Record the sum of vertical reaction forces on the loaded nodes.
 
 [[monitor.node]]
-name = "node_2441"   # Label of the node.
-id   = 2441          # (x, y, z) = (4.5, 0.5, 24.5) modules
+name = "node_885"   # Label of the node.
+id   = 885          # (x, y, z) = (4.5, 0.5, 24.5) modules
 
 [[monitor.node]]
-name = "node_884"   # Label of the node.
-id   = 884          # (x, y, z) = (1, 3, 24) modules
+name = "node_914"   # Label of the node.
+id   = 914          # (x, y, z) = (1, 3, 24) modules
 
 [monitor.bar]
 tracked = 14398   # Number of the bar whose strain history is stored at every step.
@@ -61,7 +83,7 @@ ansys  = true       # Write ANSYS macro files (needs snapshots.every > 0).
 vtk    = true       # Write VTK files for ParaView (needs snapshots.every > 0).
 
 [output.snapshots]
-every = 1000 steps   # Steps or time between full-field snapshots; 0 = never.
+every = 5000 steps   # Steps or time between full-field snapshots; 0 = never.
 
 [output.control_nodes]
 every = 1 step   # Steps or time between records of the control nodes and reactions; 0 = never.
