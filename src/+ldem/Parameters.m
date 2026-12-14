@@ -74,6 +74,15 @@ classdef Parameters
         % Young's modulus [Pa].
         youngModulus (1,1) double {mustBePositive, mustBeFinite} = 32e9
 
+        % Sandwich face Young's modulus [Pa] (optional override).
+        faceYoungModulus (1,1) double {mustBePositive, mustBeFinite} = 32e9
+
+        % Sandwich core Young's modulus [Pa] (optional override).
+        coreYoungModulus (1,1) double {mustBePositive, mustBeFinite} = 50e6
+
+        % Sandwich face thickness [m] (bottom and top faces).
+        faceThickness (1,1) double {mustBePositive, mustBeFinite} = 1e-3
+
         % Mass density [kg/m^3].
         density (1,1) double {mustBePositive, mustBeFinite} = 2000
 

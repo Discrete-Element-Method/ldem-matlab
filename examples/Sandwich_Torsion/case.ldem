@@ -1,0 +1,61 @@
+# Torsion test (TEST 105) on a sandwich beam with rigid end and no warping
+
+format = 1
+title  = "Sandwich beam torsion test (TEST 105)"
+
+[mesh]
+module_size  = 3 mm            # Edge length of each cubic module.
+modules      = [20, 12, 100]   # x, y (3 bottom + 6 core + 3 top = 12) and z (length).
+perturbation = 0               # 0 = regular lattice.
+seed         = 123
+
+[material]
+law                 = "bilinear"
+young_modulus       = 32 GPa       # Composite face Young's modulus.
+poisson_ratio       = 0.25
+density             = 2000 kg/m3
+fracture_energy     = 50 N/m
+critical_distance   = 28 mm
+failure_area_factor = 0.1385
+
+[material.scatter]
+type               = "generated"
+cv                 = 0.05
+correlation_length = 3
+seed               = 515
+
+[time]
+step     = 0.2 us
+duration = 30 ms
+
+[damping]
+type         = "mass_proportional"
+initial      = 25000 1/s
+final        = 25000 1/s
+switch_time  = 15 ms
+constitutive = 0 s
+
+[scenario]
+type = "sandwich_torsion"
+
+[[monitor.node]]
+name = "node_1"
+id   = 1
+
+[monitor.bar]
+tracked = 1
+
+[output]
+folder = "output"
+mat    = true
+ansys  = true
+vtk    = true
+
+[output.snapshots]
+every = 2000 steps
+
+[output.control_nodes]
+every = 1 step
+
+[output.energy]
+every = 1 step

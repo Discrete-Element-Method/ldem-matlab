@@ -1,70 +1,7 @@
 function [barProps, history] = buildBarProperties(mesh, params, options)
 %BUILDBARPROPERTIES  Material properties and initial damage state of every bar.
-%
-%   [barProps, history] = ldem.material.buildBarProperties(mesh, params)
-%   computes everything the constitutive law of the bars needs.
-%
-%   Every bar behaves as follows (see ldem.material.bilinearLaw): linear
-%   elastic with stiffness E1 up to the critical strain EP, then linear
-%   softening down to zero force at the rupture strain ER = KR*EP. The
-%   fracture energy is what fixes EP and KR:
-%
-%       EP0 = sqrt(Gf / (E * deq))            critical strain
-%       Lcr = 2 * deq * CAF / alpha           critical length
-%       KR  = Lcr / L                         rupture strain / critical strain
-%
-%   with the material data of ldem.Parameters, the failure-area factor CAF
-%   and the lattice coefficient alpha. EP is EP0 times a random field, which
-%   is read from params.randomFieldFile when it is set, or generated in
-%   memory (ldem.material.generateRandomField) when params.randomFieldCv is
-%   positive.
-%
-%   Inputs:
-%     mesh    Struct from ldem.mesh.buildMesh.
-%     params  ldem.Parameters.
-%
-%   Name-value options:
-%     RandomField  nBars-by-1 vector of multipliers of the critical strain.
-%                  Overrides params.randomFieldFile and params.randomFieldCv.
-%                  Default: read the file if there is one, else generate the
-%                  field if randomFieldCv > 0, otherwise all ones.
-%
-%   Outputs:
-%     barProps  Struct of properties that stay constant during the simulation.
-%     history   Struct with the initial damage state of every bar.
-%
-%   Fields of barProps (nBars-by-1 unless stated otherwise):
-%
-%     stiffness           E1, axial stiffness [N]
-%     criticalStrain      EP, strain at which damage starts
-%     ruptureRatio        KR, ratio between rupture and critical strain
-%     ruptureStrain       ER = KR*EP, strain at which the bar breaks
-%     criticalStrainMean  scalar, mean of EP
-%     criticalStrainCv    scalar, coefficient of variation of EP
-%     randomField         multiplier of EP0 of each bar (all ones without field)
-%     randomFieldInfo     struct: source ("none", "file", "generated" or "given"), fieldMean, fieldCv and, for a generated field, those of ldem.material.generateRandomField
-%
-%   Fields of history (nBars-by-1), updated by ldem.material.bilinearLaw:
-%
-%     tensionStiffness    E2, secant stiffness in tension (starts at E1)
-%     maxStrain           EM, largest strain reached (starts at EP)
-%     isUndamaged         DM, false once the bar has started to soften
-%     isUnbroken          FS, false once the bar has broken
-%
-%   Errors:
-%     ldem:material:criticalLengthTooShort  KR is below 1.01 for some bar;
-%         the softening branch needs KR > 1. Increase params.criticalDistance
-%         or reduce params.moduleLength.
-%
-%   Example:
-%       params = ldem.Parameters();
-%       mesh = ldem.mesh.buildMesh(params);
-%       [barProps, history] = ldem.material.buildBarProperties(mesh, params);
-%
-%   Legacy: NAYFES0, RMEC, the random-field loop of the main program, CALCOEV.
-%
-%   See also ldem.material.bilinearLaw, ldem.material.computeBarStiffness,
-%   ldem.io.readRandomField, ldem.material.generateRandomField.
+%   Sandwich layers along y: bottom GFRP/epoxy (1 mm), PU foam core (6 mm),
+%   and top GFRP/epoxy (1 mm), with directional stiffness weighting on faces.
 
 arguments
     mesh (1,1) struct
@@ -75,9 +12,77 @@ end
 nBars = numel(mesh.barLength);
 [~, alpha] = ldem.material.latticeCoefficients(params.poissonRatio);
 
-stiffness = ldem.material.computeBarStiffness(mesh, params);
+% --- 1. Camadas ao longo de y (1 mm inferior / núcleo / 1 mm superior) ---
+if isfield(mesh, 'barCentres') && size(mesh.barCentres, 2) >= 2
+    yBar = mesh.barCentres(:, 2);
+else
+    yBar = zeros(nBars, 1);
+end
+yMin = min(yBar);
+yMax = max(yBar);
 
-baseCriticalStrain = sqrt(params.fractureEnergy ./ (params.youngModulus .* params.criticalDistance));
+if isprop(params, 'faceThickness') && ~isempty(params.faceThickness) && params.faceThickness > 0
+    tFace = params.faceThickness;
+else
+    tFace = 1e-3; % 1 mm padrão
+end
+
+isBottom = yBar <= (yMin + tFace);
+isTop    = yBar >= (yMax - tFace);
+isCore   = ~(isBottom | isTop);
+isFace   = isBottom | isTop;
+
+% --- 2. Módulos elásticos ---
+if isprop(params, 'faceYoungModulus') && ~isempty(params.faceYoungModulus)
+    E_faceBase = params.faceYoungModulus;
+elseif params.youngModulus >= 1e9
+    E_faceBase = params.youngModulus;
+else
+    E_faceBase = 32e9; % 32 GPa (GFRP/Epóxi)
+end
+
+if isprop(params, 'coreYoungModulus') && ~isempty(params.coreYoungModulus)
+    E_core = params.coreYoungModulus;
+else
+    E_core = 50e6; % 50 MPa (Espuma PU)
+end
+
+% Peso direcional para ortotropia do compósito nas faces
+dirWeight = ones(nBars, 1);
+if isfield(mesh, 'bars') && isfield(mesh, 'nodes0') && size(mesh.bars, 2) >= 2
+    p1 = mesh.nodes0(mesh.bars(:, 1), :);
+    p2 = mesh.nodes0(mesh.bars(:, 2), :);
+    v  = p2 - p1;
+    len = max(vecnorm(v, 2, 2), eps);
+    u = abs(v ./ len); % |dx/L|, |dy/L|, |dz/L|
+
+    w = 0.85 * u(:, 1) + 0.75 * u(:, 2) + 1.00 * u(:, 3);
+    if any(isFace)
+        w = w / max(mean(w(isFace)), eps);
+        dirWeight(isFace) = w(isFace);
+    end
+end
+
+E_bar = E_faceBase * ones(nBars, 1);
+E_bar(isFace) = E_faceBase .* dirWeight(isFace);
+E_bar(isCore) = E_core;
+
+% Energia de fratura por camada
+Gf_face = params.fractureEnergy;
+if isprop(params, 'coreFractureEnergy') && ~isempty(params.coreFractureEnergy)
+    Gf_core = params.coreFractureEnergy;
+else
+    Gf_core = Gf_face;
+end
+Gf_bar = Gf_face * ones(nBars, 1);
+Gf_bar(isCore) = Gf_core;
+
+% --- 3. Rigidez axial escalada ---
+stiffnessRef = ldem.material.computeBarStiffness(mesh, params);
+stiffness    = stiffnessRef .* (E_bar ./ params.youngModulus);
+
+% --- 4. Deformação crítica e ruptura ---
+baseCriticalStrain = sqrt(Gf_bar ./ (E_bar .* params.criticalDistance));
 criticalLength     = params.criticalDistance * 2.0 * params.failureAreaFactor / alpha;
 ruptureRatio       = criticalLength ./ mesh.barLength;
 
@@ -88,7 +93,7 @@ if any(ruptureRatio < 1.01)
          'reduce moduleLength.'], criticalLength, max(mesh.barLength), min(ruptureRatio));
 end
 
-% Random scatter of the critical strain.
+% --- 5. Campo aleatório ---
 if ~isempty(options.RandomField)
     field = options.RandomField;
     fieldInfo = struct('source', "given");
@@ -112,6 +117,7 @@ fieldInfo.fieldMean = mean(field);
 fieldInfo.fieldCv   = std(field) / mean(field);
 criticalStrain = field .* baseCriticalStrain;
 
+% --- 6. Saídas ---
 barProps = struct();
 barProps.stiffness          = stiffness;
 barProps.criticalStrain     = criticalStrain;
@@ -121,6 +127,8 @@ barProps.criticalStrainMean = mean(criticalStrain);
 barProps.criticalStrainCv   = std(criticalStrain) / mean(criticalStrain);
 barProps.randomField        = field;
 barProps.randomFieldInfo    = fieldInfo;
+barProps.layerMask          = struct('bottom', isBottom, 'core', isCore, 'top', isTop);
+barProps.youngModulusBar    = E_bar;
 
 history = struct();
 history.tensionStiffness = stiffness;
